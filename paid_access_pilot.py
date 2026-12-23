@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
-from customer_accounts import CONFIG
+from customer_accounts import auth_config
 from pydantic import BaseModel, ConfigDict, Field
 import paypal_checkout as paypal
 from membership_catalog import PLANS
@@ -38,7 +38,8 @@ def review_script():
 @router.get("/review-config", dependencies=[Depends(sandbox_only)], include_in_schema=False)
 def review_config(response: Response):
     response.headers["Cache-Control"] = "no-store"
-    return {"url": CONFIG["url"], "publishable_key": CONFIG["publishable_key"]}
+    config = auth_config()
+    return {"url": config["url"], "publishable_key": config["publishable_key"]}
 
 
 def instant(value):
