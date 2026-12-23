@@ -1,0 +1,129 @@
+"""Owner-only sandbox journey. Never authorizes a live Board Sense analysis."""
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+import re
+import sqlite3
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
+import paypal_checkout as paypal
+from membership_catalog import PLANS
+
+router = APIRouter(prefix="/api/paypal/pilot", tags=["Sandbox access review"])
+
+
+def instant(value):
+    if not isinstance(value, str):
+        raise ValueError("Missing timestamp")
+    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if result.tzinfo is None:
+        raise ValueError("Timezone required")
+    return result.astimezone(timezone.utc)
+
+
+def money_matches(money, cents):
+    try:
+        return (money.get("currency_code") == "USD" and
+                Decimal(money["value"]) == Decimal(cents) / 100)
+    except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation):
+        return False
+
+
+def paid_period(db, row, now):
+    """Recheck provider state and a completed transaction for this bound intent."""
+    data, state = paypal.refresh_subscription(db, row)
+    if state != "ACTIVE" or row["plan"] not in ("board_sense", "family"):
+        return None
+    try:
+        billing = data["billing_info"]
+        last = billing["last_payment"]
+        paid = instant(last["time"])
+        until = instant(billing["next_billing_time"])
+        cents = PLANS[row["plan"]]["amount_cents"]
+        if (not money_matches(last["amount"], cents) or paid > now or
+            until <= now or until <= paid or until - paid > timedelta(days=32) or
+            billing.get("failed_payments_count", 0) != 0):
+            return None
+        start = paid - timedelta(days=1)
+        end = min(now, paid + timedelta(days=1))
+        stamp = lambda d: d.isoformat().replace("+00:00", "Z")
+        from urllib.parse import urlencode
+        query = urlencode({"start_time": stamp(start), "end_time": stamp(end)})
+        transactions = paypal.api("/v1/billing/subscriptions/" + row["subscription"] +
+                                  "/transactions?" + query).get("transactions", [])
+        for tx in transactions:
+            if (tx.get("id") and tx.get("status") == "COMPLETED" and
+                instant(tx["time"]) <= now and
+                abs((instant(tx["time"]) - paid).total_seconds()) <= 60 and
+                money_matches(tx["amount_with_breakdown"]["gross_amount"], cents)):
+                return until
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return None
+    return None
+
+
+def init_cases(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS paypal_pilot_board_cases (
+        customer TEXT NOT NULL, case_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        day TEXT NOT NULL, PRIMARY KEY(customer,case_id))""")
+
+
+def check_access(db, intent, customer, now):
+    row = db.execute("""SELECT * FROM paypal_pilot_intents
+        WHERE id=? AND customer_id=? AND subscription IS NOT NULL""",
+        (str(intent), customer["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Sandbox subscription not found")
+    return paid_period(db, row, now)
+
+
+@router.get("/access/{intent}")
+def access(intent: UUID, response: Response, customer=Depends(paypal.pilot)):
+    response.headers["Cache-Control"] = "no-store"
+    with closing(paypal.connect()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        until = check_access(db, intent, customer, datetime.now(timezone.utc))
+        db.commit()
+    return {"environment": "sandbox", "board_access": bool(until),
+            "period_end": until.isoformat() if until else None,
+            "live_access_enabled": False}
+
+
+class CaseClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    case_id: UUID
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/access/{intent}/cases")
+def claim(intent: UUID, case: CaseClaim, response: Response, customer=Depends(paypal.pilot)):
+    """Sandbox simulation only. A real gateway must compute the fingerprint itself."""
+    response.headers["Cache-Control"] = "no-store"
+    now = datetime.now(timezone.utc)
+    day = now.date().isoformat()
+    with closing(paypal.connect()) as db:
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            if not check_access(db, intent, customer, now):
+                raise HTTPException(403, "No verified sandbox Board Sense payment")
+            init_cases(db)
+            old = db.execute("""SELECT fingerprint FROM paypal_pilot_board_cases
+                WHERE customer=? AND case_id=?""", (customer["id"], str(case.case_id))).fetchone()
+            if old:
+                if old[0] != case.fingerprint:
+                    raise HTTPException(409, "Case identity conflict")
+                db.commit()
+                return {"reserved": False, "duplicate": True, "environment": "sandbox"}
+            used = db.execute("""SELECT COUNT(*) FROM paypal_pilot_board_cases
+                WHERE customer=? AND day=?""", (customer["id"], day)).fetchone()[0]
+            if used >= 25:
+                raise HTTPException(429, "Daily sandbox case limit reached")
+            db.execute("INSERT INTO paypal_pilot_board_cases VALUES (?,?,?,?)",
+                       (customer["id"], str(case.case_id), case.fingerprint, day))
+            db.commit()
+            return {"reserved": True, "duplicate": False, "environment": "sandbox"}
+        except Exception:
+            db.rollback()
+            raise
