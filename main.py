@@ -16,6 +16,7 @@ from paypal_sandbox import router as paypal_router
 from paypal_checkout import router as paypal_checkout_router
 from paid_access_pilot import router as paid_access_pilot_router
 from paid_case_lifecycle import router as paid_case_lifecycle_router
+from paid_report_recovery import router as paid_report_recovery_router
 
 app = FastAPI(title="Scrap Radar Market API")
 app.include_router(membership_router)
@@ -24,6 +25,7 @@ app.include_router(paypal_router)
 app.include_router(paypal_checkout_router)
 app.include_router(paid_access_pilot_router)
 app.include_router(paid_case_lifecycle_router)
+app.include_router(paid_report_recovery_router)
 
 app.add_middleware(
     CORSMiddleware,
