@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Scrap Radar Family sandbox access review</title>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
+<script defer src="/api/paypal/pilot/review.js"></script>
+</head>
+<body>
+<main>
+<h1>Sandbox access review</h1>
+<p>Owner-only PayPal test. No live billing or board analysis.</p>
+<form id="login">
+<p><label>Email <input id="email" type="email" required autocomplete="email"></label></p>
+<p><label>Password <input id="password" type="password" required autocomplete="current-password"></label></p>
+<button>Sign in</button>
+</form>
+<section id="controls" hidden>
+<h2>Test membership</h2>
+<button data-plan="scrap_radar">Scrap Radar · $19.95</button>
+<button data-plan="board_sense">Board Sense · $29.95</button>
+<button data-plan="family">Family · $44.95</button>
+<p><label>Intent ID <input id="intent" autocomplete="off"></label></p>
+<button id="check">Check sandbox access</button>
+<button id="claim">Simulate one board case</button>
+<button id="retry">Retry same case</button>
+<button id="logout">Sign out</button>
+</section>
+<p id="status" role="status" aria-live="polite">Loading…</p>
+</main>
+</body>
+</html>
