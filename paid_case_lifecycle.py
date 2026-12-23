@@ -60,6 +60,8 @@ def schema(db):
 @router.post("/lifecycle/{intent}/{case_id}/{action}")
 def transition(intent: UUID, case_id: UUID, action: str, binding: Binding,
                nonce=Depends(bridge_request), customer=Depends(paypal.pilot)):
+    if action == "complete" and os.getenv("BOARD_SENSE_PAID_RECOVERY_PILOT") == "1":
+        raise HTTPException(409, "Use atomic report completion")
     if action not in {"reserve", "pause", "confirm", "complete", "reject"}:
         raise HTTPException(422, "Invalid case action")
     now = int(time.time())
