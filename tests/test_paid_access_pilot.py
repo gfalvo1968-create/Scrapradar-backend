@@ -101,3 +101,26 @@ class PaidJourneyTests(unittest.TestCase):
     def test_radar_plan_no_board_access(self):
         intent, _ = self.paid("scrap_radar")
         self.assertFalse(self.status(intent).json()["board_access"])
+
+    def test_review_page_and_configuration_are_sandbox_only(self):
+        self.assertEqual(self.client.get("/api/paypal/pilot/review").status_code, 200)
+        self.assertEqual(self.client.get("/api/paypal/pilot/review.js").status_code, 200)
+        config = self.client.get("/api/paypal/pilot/review-config").json()
+        self.assertEqual(set(config), {"url", "publishable_key"})
+        with patch.dict("os.environ", {"PAYPAL_ENVIRONMENT": "live"}):
+            self.assertEqual(self.client.get("/api/paypal/pilot/review").status_code, 503)
+            self.assertEqual(self.client.get("/api/paypal/pilot/review-config").status_code, 503)
+
+    def test_checkout_returns_to_configured_review_origin(self):
+        with patch.dict("os.environ", {"PAYPAL_PILOT_PUBLIC_ORIGIN": "https://review.example.org"}):
+            result = self.buy()
+            self.assertEqual(result.status_code, 200, result.text)
+            create = next(body for path, body, _ in self.calls if path == "/v1/billing/subscriptions")
+            self.assertTrue(create["application_context"]["return_url"].startswith(
+                "https://review.example.org/api/paypal/pilot/review?intent="))
+
+    def test_invalid_return_origin_rejected(self):
+        for origin in ["http://review.example.org", "https://user@review.example.org", "https://review.example.org/path"]:
+            with self.subTest(origin=origin), patch.dict("os.environ", {"PAYPAL_PILOT_PUBLIC_ORIGIN": origin}):
+                with self.assertRaises(access.HTTPException):
+                    access.paypal.checkout_return_url()
