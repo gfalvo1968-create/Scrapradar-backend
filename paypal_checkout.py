@@ -25,6 +25,18 @@ RETURN = 'https://gfalvo1968-create.github.io/scrap_radar_family/sandbox_checkou
 BASE = 'https://api-m.sandbox.paypal.com'
 
 
+def checkout_return_url():
+    """Optional server-configured HTTPS origin for the isolated review page."""
+    origin = os.environ.get('PAYPAL_PILOT_PUBLIC_ORIGIN', '').rstrip('/')
+    if not origin:
+        return RETURN
+    parsed = urlsplit(origin)
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or
+            parsed.password or parsed.path or parsed.query or parsed.fragment):
+        raise HTTPException(503, 'Invalid sandbox return origin')
+    return origin + '/api/paypal/pilot/review'
+
+
 def pilot(customer=Depends(verified_customer)):
     if customer['email'].lower() != 'support@scrapradarfamily.com':
         raise HTTPException(403, 'Sandbox testing is currently limited to the owner account')
@@ -201,8 +213,8 @@ def checkout(choice:Choice, response:Response, customer=Depends(pilot)):
                 data=api('/v1/billing/subscriptions',{'plan_id':provider_plan,'custom_id':row['id'],
                     'application_context':{'brand_name':'Scrap Radar Family TEST',
                         'shipping_preference':'NO_SHIPPING','user_action':'SUBSCRIBE_NOW',
-                        'return_url':RETURN+'?intent='+row['id'],
-                        'cancel_url':RETURN+'?intent='+row['id']+'&cancelled=1'}}, row['id'])
+                        'return_url':checkout_return_url()+'?intent='+row['id'],
+                        'cancel_url':checkout_return_url()+'?intent='+row['id']+'&cancelled=1'}}, row['id'])
                 subscription=provider_id(data,'I-'); approval=approval_url(data)
                 c.execute('UPDATE paypal_pilot_intents SET subscription=?,approval=?,state=? WHERE id=?',
                     (subscription,approval,'APPROVAL_PENDING',row['id']))
@@ -323,3 +335,4 @@ async def webhook(request:WebRequest, response:Response):
         raw.extend(chunk)
         if len(raw)>262144: raise HTTPException(413,'Webhook message is too large')
     return await run_in_threadpool(process_webhook,bytes(raw),request.headers)
+
