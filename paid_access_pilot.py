@@ -4,14 +4,41 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import re
 import sqlite3
+import os
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import FileResponse
+from customer_accounts import CONFIG
 from pydantic import BaseModel, ConfigDict, Field
 import paypal_checkout as paypal
 from membership_catalog import PLANS
 
 router = APIRouter(prefix="/api/paypal/pilot", tags=["Sandbox access review"])
+
+
+def sandbox_only():
+    if os.environ.get("PAYPAL_ENVIRONMENT") != "sandbox":
+        raise HTTPException(503, "Sandbox mode is required")
+
+
+@router.get("/review", dependencies=[Depends(sandbox_only)], include_in_schema=False)
+def review_page():
+    return FileResponse(Path(__file__).with_name("paid_access_review.html"),
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/review.js", dependencies=[Depends(sandbox_only)], include_in_schema=False)
+def review_script():
+    return FileResponse(Path(__file__).with_name("paid_access_review.js"),
+                        media_type="application/javascript")
+
+
+@router.get("/review-config", dependencies=[Depends(sandbox_only)], include_in_schema=False)
+def review_config(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"url": CONFIG["url"], "publishable_key": CONFIG["publishable_key"]}
 
 
 def instant(value):
