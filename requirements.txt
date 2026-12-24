@@ -5,3 +5,4 @@ yfinance==1.7.0
 numpy==2.5.3
 starlette==1.7.0
 pydantic==2.13.5
+python-multipart==0.0.37
