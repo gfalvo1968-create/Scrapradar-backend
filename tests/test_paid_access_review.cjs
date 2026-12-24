@@ -33,7 +33,8 @@ async function setup(analysis, recovery = complete) {
       forms.push(options.body.entries);
       const value = url.endsWith('/analyze-case')
         ? (Array.isArray(analysis) ? analysis[analysisCount++] : analysis) : recovery;
-      return response(value, !value.error);
+      const caseId = options.body.entries.find(f => f[0] === 'case_id')[1];
+      return response(value === paused ? {...value, case_id:caseId} : value, !value.error);
     }
     if (url.includes('/access/')) return response({board_access:true,period_end:'later'});
     throw Error('Unexpected request');
@@ -137,4 +138,14 @@ test('failed confirmation cannot be submitted again and recovery never confirms'
   await s.element('retry').onclick();
   assert.deepEqual(s.posts, ['analyze','analyze','recover']);
   assert.equal(s.forms[2].some(f => f[0] === 'operator_same_board_confirmation'), false);
+});
+
+test('a blocked case without a resumable ID cannot be confirmed', async () => {
+  const s = await setup({...paused, case_id:null});
+  await s.element('claim').onclick();
+  s.element('confirm-board').checked = true;
+  s.element('confirm-board').changeListener();
+  assert.equal(s.element('confirm-resume').disabled, true);
+  await s.element('confirm-resume').onclick();
+  assert.deepEqual(s.posts, ['analyze']);
 });
