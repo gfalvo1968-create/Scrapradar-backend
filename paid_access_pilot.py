@@ -125,6 +125,31 @@ def access(intent: UUID, response: Response, customer=Depends(paypal.pilot)):
             "live_access_enabled": False}
 
 
+@router.get("/existing-board-intent")
+def existing_board_intent(response: Response, customer=Depends(paypal.pilot)):
+    """Find an already paid owner intent without starting a checkout."""
+    response.headers["Cache-Control"] = "no-store"
+    now = datetime.now(timezone.utc)
+    with closing(paypal.connect()) as db:
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("""SELECT * FROM paypal_pilot_intents
+                WHERE customer_id=? AND plan IN ('board_sense','family')
+                AND subscription IS NOT NULL ORDER BY created DESC, rowid DESC""",
+                (customer["id"],)).fetchall()
+            for row in rows:
+                until = paid_period(db, row, now)
+                if until:
+                    db.commit()
+                    return {"intent": row["id"], "period_end": until.isoformat(),
+                            "environment": "sandbox"}
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+    raise HTTPException(404, "No verified existing sandbox membership found")
+
+
 class CaseClaim(BaseModel):
     model_config = ConfigDict(extra="forbid")
     case_id: UUID

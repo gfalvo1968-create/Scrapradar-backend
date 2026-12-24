@@ -72,6 +72,12 @@
       location.assign(u.href);
     })));
     el('check').onclick = () => run(check);
+    el('restore').onclick = () => run(async () => {
+      const d = await request('/existing-board-intent');
+      if (!validId(d.intent)) throw new Error('Invalid saved test membership.');
+      el('intent').value = d.intent;
+      await check();
+    });
     async function claim(retry) {
       const id = intent(), key = 'srf-review-case-' + id;
       let saved;
