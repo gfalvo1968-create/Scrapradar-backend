@@ -11,7 +11,7 @@ const complete = {status:'success', mode:'same_board_multi_photo', photo_count:2
   views:[{view_number:1},{view_number:2}], combined:{}, allowance_consumed:true};
 
 async function setup(analysis, recovery = complete) {
-  const elements = new Map(), storage = new Map(), posts = [];
+  const elements = new Map(), storage = new Map(), posts = [], forms = [];
   function element(id) {
     if (!elements.has(id)) elements.set(id, {value:'', disabled:false, textContent:'',
       addEventListener(type, fn) { this[type + 'Listener'] = fn; }});
@@ -19,7 +19,7 @@ async function setup(analysis, recovery = complete) {
   }
   const buttons = ['restore','check','claim','retry','logout'].map(element);
   const context = new Proxy({}, {get: (o,k) => o[k] || (() => {}), set: (o,k,v) => (o[k]=v, true)});
-  let image = 0;
+  let image = 0, analysisCount = 0;
   const document = {getElementById:element, querySelectorAll:s => s === 'button' ? buttons : [],
     createElement:() => ({getContext:() => context, toDataURL:() => 'data:image/png;base64,' + (++image)})};
   const response = (data, ok=true) => ({ok, json:async () => data, blob:async () => ({})});
@@ -30,8 +30,11 @@ async function setup(analysis, recovery = complete) {
     if (url.endsWith('/existing-board-intent')) return response({intent});
     if (url.endsWith('/analyze-case') || url.endsWith('/recover-case')) {
       posts.push(url.endsWith('/analyze-case') ? 'analyze' : 'recover');
-      const value = url.endsWith('/analyze-case') ? analysis : recovery;
-      return response(value, !value.error);
+      forms.push(options.body.entries);
+      const value = url.endsWith('/analyze-case')
+        ? (Array.isArray(analysis) ? analysis[analysisCount++] : analysis) : recovery;
+      const caseId = options.body.entries.find(f => f[0] === 'case_id')[1];
+      return response(value === paused ? {...value, case_id:caseId} : value, !value.error);
     }
     if (url.includes('/access/')) return response({board_access:true,period_end:'later'});
     throw Error('Unexpected request');
@@ -41,11 +44,11 @@ async function setup(analysis, recovery = complete) {
     sessionStorage:{getItem:k => storage.has(k) ? storage.get(k) : null, setItem:(k,v) => storage.set(k,v)},
     location:{search:'',pathname:'/review'}, history:{replaceState(){}}, URLSearchParams, URL, Uint8Array,
     FileReader:class {readAsDataURL(file) { this.result = file.dataURL; queueMicrotask(() => this.onload()); }},
-    FormData:class {append() {}}};
+    FormData:class {constructor() {this.entries = [];} append(...args) {this.entries.push(args);}}};
   vm.runInNewContext(source, sandbox);
   await new Promise(setImmediate);
   await element('restore').onclick();
-  return {element, storage, posts};
+  return {element, storage, posts, forms};
 }
 test('paused case is not presented as a completed report or retried', async () => {
   const s = await setup(paused);
@@ -101,4 +104,48 @@ test('oversized owner photos do not submit', async () => {
   await s.element('upload-claim').onclick();
   assert.deepEqual(s.posts, []);
   assert.match(s.element('status').textContent, /at most 2 MB/);
+});
+
+test('confirmation requires a checked box and reuses the exact saved case once', async () => {
+  const s = await setup(paused);
+  await s.element('claim').onclick();
+  const saved = JSON.parse(s.storage.get('srf-review-case-' + intent));
+  assert.equal(s.element('confirm-resume').disabled, true);
+  await s.element('confirm-resume').onclick();
+  assert.deepEqual(s.posts, ['analyze']);
+  s.element('confirm-board').checked = true;
+  s.element('confirm-board').changeListener();
+  assert.equal(s.element('confirm-resume').disabled, false);
+  await s.element('confirm-resume').onclick();
+  assert.deepEqual(s.posts, ['analyze','analyze']);
+  const fields = s.forms[1];
+  assert.equal(fields.find(f => f[0] === 'case_id')[1], saved.case_id);
+  assert.equal(fields.find(f => f[0] === 'receipt')[1], saved.receipt);
+  assert.equal(fields.find(f => f[0] === 'operator_same_board_confirmation')[1], 'true');
+  assert.deepEqual(fields.filter(f => f[0] === 'files').map(f => f[2]),
+    s.forms[0].filter(f => f[0] === 'files').map(f => f[2]));
+  assert.equal(s.element('confirm-resume').disabled, true);
+  s.element('confirm-board').checked = true;
+  await s.element('confirm-resume').onclick();
+  assert.deepEqual(s.posts, ['analyze','analyze']);
+});
+test('failed confirmation cannot be submitted again and recovery never confirms', async () => {
+  const s = await setup([paused, {error:true,detail:'Unavailable'}], complete);
+  await s.element('claim').onclick();
+  s.element('confirm-board').checked = true;
+  s.element('confirm-board').changeListener();
+  await s.element('confirm-resume').onclick();
+  await s.element('retry').onclick();
+  assert.deepEqual(s.posts, ['analyze','analyze','recover']);
+  assert.equal(s.forms[2].some(f => f[0] === 'operator_same_board_confirmation'), false);
+});
+
+test('a blocked case without a resumable ID cannot be confirmed', async () => {
+  const s = await setup({...paused, case_id:null});
+  await s.element('claim').onclick();
+  s.element('confirm-board').checked = true;
+  s.element('confirm-board').changeListener();
+  assert.equal(s.element('confirm-resume').disabled, true);
+  await s.element('confirm-resume').onclick();
+  assert.deepEqual(s.posts, ['analyze']);
 });

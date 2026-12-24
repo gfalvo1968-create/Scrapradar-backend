@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Scrap Radar Family sandbox access review</title>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
-<script defer src="/api/paypal/pilot/review.js?v=owner-photos-1"></script>
+<script defer src="/api/paypal/pilot/review.js?v=same-board-1"></script>
 </head>
 <body>
 <main>
@@ -34,6 +34,12 @@
 <input id="board-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label></p>
 <p>Two photos, up to 2 MB combined. Photos and the recovery receipt stay in this tab for recovery. Keep the tab open.</p>
 <button id="upload-claim" disabled>Submit one owner photo test</button>
+</fieldset>
+<fieldset>
+<legend>Paused case confirmation</legend>
+<p>Only use this if both saved views show the same physical board. Confirmation requests one further analysis of the saved case and may consume the sandbox allowance if completed.</p>
+<p><label><input type="checkbox" id="confirm-board" disabled> I confirm both saved views show the same physical board.</label></p>
+<button id="confirm-resume" disabled>Confirm and resume saved case</button>
 </fieldset>
 <pre id="case-result" aria-live="polite"></pre>
 </section>

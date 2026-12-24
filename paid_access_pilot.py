@@ -197,7 +197,7 @@ def _board_origin():
     return origin
 
 
-def _multipart(files):
+def _multipart(files, confirmation_case_id=None):
     boundary = "srf-" + token_hex(16)
     chunks = []
     total = 0
@@ -215,6 +215,10 @@ def _multipart(files):
         ])
     if total > 20 * 1024 * 1024:
         raise HTTPException(413, "Synthetic case is too large")
+    if confirmation_case_id is not None:
+        for name, value in (("operator_same_board_confirmation", "true"),
+                            ("case_id", str(UUID(str(confirmation_case_id))))):
+            chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
     chunks.append(f"--{boundary}--\r\n".encode())
     return boundary, b"".join(chunks)
 
@@ -239,7 +243,9 @@ def _forward_board(url, headers, body, content_type):
         return 503, b'{"detail":"Board Sense sandbox service unavailable"}'
 
 
-async def _paid_board_proxy(action, intent, files, request_id, receipt, request, customer):
+async def _paid_board_proxy(action, intent, files, request_id, receipt, request, customer, confirm=False):
+    if confirm and action != "analyze-case":
+        raise HTTPException(400, "Confirmation is only valid for a paused analysis")
     if not re.fullmatch(r"[0-9a-f]{64}", receipt or ""):
         raise HTTPException(400, "Invalid recovery receipt")
     if not 2 <= len(files) <= 6:
@@ -258,7 +264,7 @@ async def _paid_board_proxy(action, intent, files, request_id, receipt, request,
         if len(data) > 6 * 1024 * 1024:
             raise HTTPException(413, "Each synthetic view must be under 6 MB")
         parts.append((upload.filename or "view.img", upload.content_type or "", data))
-    boundary, body = _multipart(parts)
+    boundary, body = _multipart(parts, request_id if confirm else None)
     authorization = request.headers.get("authorization", "")
     if not authorization.startswith("Bearer ") or len(authorization) > 8192:
         raise HTTPException(401, "Customer session is required")
@@ -283,9 +289,11 @@ async def _paid_board_proxy(action, intent, files, request_id, receipt, request,
 async def analyze_paid_case(intent: UUID, request: Request,
                             files: list[UploadFile] = File(...),
                             case_id: UUID = Form(...), receipt: str = Form(...),
+                            operator_same_board_confirmation: bool = Form(False),
                             customer=Depends(paypal.pilot)):
     return await _paid_board_proxy("analyze-case", intent, files, case_id,
-                                   receipt, request, customer)
+                                   receipt, request, customer,
+                                   confirm=operator_same_board_confirmation)
 
 
 @router.post("/access/{intent}/recover-case")
