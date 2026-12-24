@@ -38,7 +38,8 @@ def review_page():
 @router.get("/review.js", dependencies=[Depends(sandbox_only)], include_in_schema=False)
 def review_script():
     return FileResponse(Path(__file__).with_name("paid_access_review.js"),
-                        media_type="application/javascript")
+                        media_type="application/javascript",
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/review-config", dependencies=[Depends(sandbox_only)], include_in_schema=False)
