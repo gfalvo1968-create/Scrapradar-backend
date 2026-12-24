@@ -40,6 +40,7 @@ async function setup(analysis, recovery = complete) {
   const sandbox = {document, window:{supabase:{createClient:() => client}}, fetch, crypto:webcrypto,
     sessionStorage:{getItem:k => storage.has(k) ? storage.get(k) : null, setItem:(k,v) => storage.set(k,v)},
     location:{search:'',pathname:'/review'}, history:{replaceState(){}}, URLSearchParams, URL, Uint8Array,
+    FileReader:class {readAsDataURL(file) { this.result = file.dataURL; queueMicrotask(() => this.onload()); }},
     FormData:class {append() {}}};
   vm.runInNewContext(source, sandbox);
   await new Promise(setImmediate);
@@ -61,7 +62,7 @@ test('completed case recovery uses only the recovery endpoint', async () => {
   await s.element('claim').onclick();
   assert.equal(s.element('retry').disabled, false);
   await s.element('retry').onclick();
-  assert.match(s.element('status').textContent, /Same synthetic report recovered/);
+  assert.match(s.element('status').textContent, /Same report recovered/);
   assert.deepEqual(s.posts, ['analyze','recover']);
 });
 test('failed submission preserves the case and prevents a second analysis', async () => {
@@ -77,4 +78,27 @@ test('unknown success is never labeled completed', async () => {
   await s.element('claim').onclick();
   assert.match(s.element('status').textContent, /unconfirmed/i);
   assert.equal(s.element('claim').disabled, true);
+});
+
+test('owner JPEG views use one analysis and recover the saved case', async () => {
+  const s = await setup(complete);
+  s.element('board-photos').files = [1,2].map(i => ({
+    type:'image/jpeg', size:700000, dataURL:'data:image/jpeg;base64,AAAA' + i
+  }));
+  s.element('board-photos').changeListener();
+  assert.equal(s.element('upload-claim').disabled, false);
+  await s.element('upload-claim').onclick();
+  assert.equal(s.element('upload-claim').disabled, true);
+  const saved = JSON.parse(s.storage.get('srf-review-case-' + intent));
+  assert.equal(saved.kind, 'upload');
+  assert.equal(saved.views[0], 'data:image/jpeg;base64,AAAA1');
+  await s.element('retry').onclick();
+  assert.deepEqual(s.posts, ['analyze','recover']);
+});
+test('oversized owner photos do not submit', async () => {
+  const s = await setup(complete);
+  s.element('board-photos').files = [1,2].map(() => ({type:'image/jpeg',size:2000000}));
+  await s.element('upload-claim').onclick();
+  assert.deepEqual(s.posts, []);
+  assert.match(s.element('status').textContent, /at most 2 MB/);
 });
