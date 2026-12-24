@@ -74,16 +74,37 @@
     el('check').onclick = () => run(check);
     async function claim(retry) {
       const id = intent(), key = 'srf-review-case-' + id;
-      let sample = retry ? sessionStorage.getItem(key) : null;
-      if (retry && !sample) throw new Error('No previous test case to retry.');
-      if (!sample) {
-        sample = crypto.randomUUID();
-        sessionStorage.setItem(key, sample);
+      let saved;
+      try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (_) { saved = null; }
+      if (retry && (!saved || !saved.case_id || !saved.receipt || !Array.isArray(saved.views))) {
+        throw new Error('No saved test case is available in this tab. Run one synthetic case first.');
       }
-      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('synthetic:' + sample));
-      const fingerprint = Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2,'0')).join('');
-      const d = await request('/access/'+id+'/cases', {case_id:sample, fingerprint});
-      say(d.duplicate ? 'Same test case recovered. No additional reservation.' : 'Synthetic case reserved.');
+      if (!saved) {
+        const views = [makeSyntheticView(0), makeSyntheticView(1)];
+        const random = new Uint8Array(32); crypto.getRandomValues(random);
+        saved = {case_id:crypto.randomUUID(), receipt:Array.from(random,x=>x.toString(16).padStart(2,'0')).join(''), views};
+        sessionStorage.setItem(key, JSON.stringify(saved));
+      }
+      const form = new FormData();
+      for (let i = 0; i < saved.views.length; i++) {
+        const blob = await (await fetch(saved.views[i])).blob();
+        form.append('files', blob, 'synthetic-view-' + (i+1) + '.png');
+      }
+      form.append('case_id', saved.case_id);
+      form.append('receipt', saved.receipt);
+      const {data, error} = await client.auth.getSession();
+      if (error || !data.session) throw new Error('Sign in first.');
+      const path = retry ? 'recover-case' : 'analyze-case';
+      const r = await fetch(base + '/access/' + id + '/' + path, {
+        method:'POST', cache:'no-store', body:form,
+        headers:{Authorization:'Bearer ' + data.session.access_token}
+      });
+      let result;
+      try { result = await r.json(); } catch (_) { result = {}; }
+      if (!r.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Board Sense sandbox case failed.');
+      el('case-result').textContent = JSON.stringify(result, null, 2);
+      const grade = result.grade || result.overall_grade || result.board_grade || 'report ready';
+      say(retry ? 'Same synthetic report recovered. No new analysis was run.' : 'Synthetic Board Sense analysis completed: ' + grade + '.');
     }
     el('claim').onclick = () => run(() => claim(false));
     el('retry').onclick = () => run(() => claim(true));
@@ -91,3 +112,24 @@
     await run(show);
   } catch (_) { say('The sandbox review could not load.'); }
 })();
+
+function makeSyntheticView(view) {
+  const canvas = document.createElement('canvas'); canvas.width = 900; canvas.height = 650;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#103c34'; c.fillRect(0,0,900,650);
+  c.fillStyle = '#17624d'; c.fillRect(44,42,812,566);
+  c.strokeStyle = '#9ccabc'; c.lineWidth = 9;
+  for (let y=145; y<=510; y+=120) { c.beginPath(); c.moveTo(70,y); c.lineTo(830,y); c.stroke(); }
+  const parts = [[95,82,160,78,'#b9a55d'],[372,82,160,78,'#161c1c'],[645,82,160,78,'#b9a55d'],
+    [95,238,160,78,'#161c1c'],[372,238,160,78,'#b9a55d'],[645,238,160,78,'#161c1c'],
+    [95,398,160,78,'#b9a55d'],[372,398,160,78,'#161c1c'],[645,398,160,78,'#b9a55d']];
+  c.save();
+  if (view) { c.translate(900,650); c.rotate(Math.PI); }
+  parts.forEach(([x,y,w,h,color],i) => {
+    c.fillStyle=color; c.fillRect(x,y,w,h);
+    c.fillStyle='#d0c080'; c.font='bold 20px sans-serif'; c.fillText('S'+(i+1),x+12,y+31);
+  });
+  c.fillStyle='#fff'; c.font='bold 30px sans-serif'; c.fillText(view ? 'SYNTHETIC REVERSE VIEW' : 'SYNTHETIC BOARD VIEW',70,560);
+  c.restore();
+  return canvas.toDataURL('image/png');
+}
