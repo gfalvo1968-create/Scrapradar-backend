@@ -41,7 +41,7 @@ function classifyPaidReviewResult(result) {
       el('claim').disabled = true; el('retry').disabled = true; el('upload-claim').disabled = true;
       el('confirm-board').disabled = true; el('confirm-resume').disabled = true; return;
     }
-    const canConfirm = !busy && saved?.state === 'paused' && !saved.confirmationAttempted;
+    const canConfirm = !busy && saved?.state === 'paused' && saved.resumable === true && !saved.confirmationAttempted;
     el('confirm-board').disabled = !canConfirm;
     if (!canConfirm) el('confirm-board').checked = false;
     el('confirm-resume').disabled = !canConfirm || !el('confirm-board').checked;
@@ -133,7 +133,7 @@ function classifyPaidReviewResult(result) {
       let saved = readSavedCase(id);
       if (retry && !saved) throw new Error('No saved test case is available in this tab.');
       if (retry && saved.state === 'paused') throw new Error('This case is paused. No completed report is available to recover.');
-      if (confirm && (retry || !saved || saved.state !== 'paused' || saved.confirmationAttempted || !el('confirm-board').checked))
+      if (confirm && (retry || !saved || saved.state !== 'paused' || saved.resumable !== true || saved.confirmationAttempted || !el('confirm-board').checked))
         throw new Error('Explicit confirmation of the paused case is required.');
       if (!retry && saved && !confirm) throw new Error('A case already exists in this tab. Use recovery for a completed case.');
       if (!saved) {
@@ -176,11 +176,14 @@ function classifyPaidReviewResult(result) {
       el('case-result').textContent = JSON.stringify(result, null, 2);
       const state = classifyPaidReviewResult(result);
       saved.state = state;
+      saved.resumable = state === 'paused' && result.case_id === saved.case_id && !saved.confirmationAttempted;
       sessionStorage.setItem(key, JSON.stringify(saved));
       if (state === 'paused') {
         say(saved.confirmationAttempted
           ? 'Case remains paused after confirmation. No further analysis will be submitted.'
-          : 'Case paused for board identity review. Confirm only if both saved views show the same physical board.');
+          : saved.resumable
+            ? 'Case paused for board identity review. Confirm only if both saved views show the same physical board.'
+            : 'This blocked case cannot be resumed. Review the board identity warning before starting a separate case.');
       } else if (state === 'completed') {
         say(retry ? 'Same report recovered. No new analysis was run.' : 'Board Sense report completed.');
       } else {
@@ -189,7 +192,7 @@ function classifyPaidReviewResult(result) {
     }
     el('confirm-board').addEventListener('change', syncCaseButtons);
     el('confirm-resume').onclick = () => run(() => claim(false, null, true));
-    el('intent').addEventListener('input', syncCaseButtons);
+    el('intent').addEventListener('input', () => { el('confirm-board').checked = false; syncCaseButtons(); });
     el('board-photos').addEventListener('change', syncCaseButtons);
     el('upload-claim').onclick = () => run(() => claim(false, Array.from(el('board-photos').files || [])));
     el('claim').onclick = () => run(() => claim(false));
