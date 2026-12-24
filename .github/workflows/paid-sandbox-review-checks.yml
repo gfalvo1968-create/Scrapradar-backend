@@ -1,0 +1,23 @@
+name: Paid sandbox review checks
+on:
+  pull_request:
+    branches:
+      - review/paid-board-analysis-ui-20261224
+    paths:
+      - paid_access_review.js
+      - paid_access_review.html
+      - tests/test_paid_access_review.cjs
+      - .github/workflows/paid-sandbox-review-checks.yml
+permissions:
+  contents: read
+jobs:
+  review-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check JavaScript syntax
+        run: node --check paid_access_review.js
+      - name: Run offline review tests
+        run: node --test tests/test_paid_access_review.cjs
