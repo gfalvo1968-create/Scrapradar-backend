@@ -205,9 +205,12 @@ def _multipart(files):
         total += len(payload)
         if not payload or len(payload) > 6 * 1024 * 1024:
             raise HTTPException(413, "Each synthetic view must be under 6 MB")
-        safe_type = content_type if content_type in {"image/jpeg", "image/png", "image/webp"} else "application/octet-stream"
+        extension = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(content_type)
+        if not extension:
+            raise HTTPException(415, "Unsupported synthetic image type")
+        safe_type = content_type
         chunks.extend([
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"view{index}.img\"\r\n".encode(),
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"view{index}.{extension}\"\r\n".encode(),
             f"Content-Type: {safe_type}\r\n\r\n".encode(), payload, b"\r\n",
         ])
     if total > 20 * 1024 * 1024:
