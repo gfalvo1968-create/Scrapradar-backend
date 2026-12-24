@@ -26,7 +26,7 @@ function classifyPaidReviewResult(result) {
     try { saved = JSON.parse(raw); } catch (_) { throw new Error('Saved case is unreadable.'); }
     if (!saved || !validId(saved.case_id || '') || !/^[0-9a-f]{64}$/.test(saved.receipt || '') ||
         !Array.isArray(saved.views) || saved.views.length < 2 || saved.views.length > 6 ||
-        !saved.views.every(v => typeof v === 'string' && v.startsWith('data:image/png;base64,'))) {
+        !saved.views.every(v => typeof v === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(v))) {
       throw new Error('Saved case is invalid. Preserve this tab for review.');
     }
     return saved;
@@ -38,10 +38,11 @@ function classifyPaidReviewResult(result) {
       if (!validId(id)) throw new Error('Invalid intent');
       saved = readSavedCase(id);
     } catch (_) {
-      el('claim').disabled = true; el('retry').disabled = true; return;
+      el('claim').disabled = true; el('retry').disabled = true; el('upload-claim').disabled = true; return;
     }
     el('claim').disabled = busy || !!saved;
     el('retry').disabled = busy || !saved || saved.state === 'paused';
+    el('upload-claim').disabled = busy || !!saved || el('board-photos').files?.length !== 2;
   }
   async function request(path, body) {
     const {data, error} = await client.auth.getSession();
@@ -114,22 +115,38 @@ function classifyPaidReviewResult(result) {
       el('intent').value = d.intent;
       await check();
     });
-    async function claim(retry) {
+    function readPhoto(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Could not read a selected photo.'));
+        reader.readAsDataURL(file);
+      });
+    }
+    async function claim(retry, uploadedFiles = null) {
       const id = intent(), key = 'srf-review-case-' + id;
       let saved = readSavedCase(id);
       if (retry && !saved) throw new Error('No saved test case is available in this tab.');
       if (retry && saved.state === 'paused') throw new Error('This case is paused. No completed report is available to recover.');
       if (!retry && saved) throw new Error('A case already exists in this tab. Use recovery for a completed case.');
       if (!saved) {
-        const views = [makeSyntheticView(0), makeSyntheticView(1)];
+        if (uploadedFiles && (uploadedFiles.length !== 2 ||
+            uploadedFiles.some(f => !['image/jpeg','image/png','image/webp'].includes(f.type)) ||
+            uploadedFiles.reduce((n, f) => n + f.size, 0) > 2 * 1024 * 1024)) {
+          throw new Error('Choose exactly two JPEG, PNG or WebP photos totaling at most 2 MB.');
+        }
+        const views = uploadedFiles ? await Promise.all(uploadedFiles.map(readPhoto)) :
+          [makeSyntheticView(0), makeSyntheticView(1)];
         const random = new Uint8Array(32); crypto.getRandomValues(random);
-        saved = {case_id:crypto.randomUUID(), receipt:Array.from(random,x=>x.toString(16).padStart(2,'0')).join(''), views, state:'submitted'};
+        saved = {case_id:crypto.randomUUID(), receipt:Array.from(random,x=>x.toString(16).padStart(2,'0')).join(''), views, kind:uploadedFiles ? 'upload' : 'synthetic', state:'submitted'};
         sessionStorage.setItem(key, JSON.stringify(saved));
       }
       const form = new FormData();
       for (let i = 0; i < saved.views.length; i++) {
         const blob = await (await fetch(saved.views[i])).blob();
-        form.append('files', blob, 'synthetic-view-' + (i+1) + '.png');
+        const ext = saved.views[i].startsWith('data:image/jpeg;') ? 'jpg' :
+          saved.views[i].startsWith('data:image/webp;') ? 'webp' : 'png';
+        form.append('files', blob, (saved.kind === 'upload' ? 'board' : 'synthetic') + '-view-' + (i+1) + '.' + ext);
       }
       form.append('case_id', saved.case_id);
       form.append('receipt', saved.receipt);
@@ -150,12 +167,14 @@ function classifyPaidReviewResult(result) {
       if (state === 'paused') {
         say('Case paused for board identity review. No completed report is available to recover. No allowance was consumed.');
       } else if (state === 'completed') {
-        say(retry ? 'Same synthetic report recovered. No new analysis was run.' : 'Synthetic Board Sense report completed.');
+        say(retry ? 'Same report recovered. No new analysis was run.' : 'Board Sense report completed.');
       } else {
         say('Case result is unconfirmed. Preserve this tab and use recovery to check the saved case.');
       }
     }
     el('intent').addEventListener('input', syncCaseButtons);
+    el('board-photos').addEventListener('change', syncCaseButtons);
+    el('upload-claim').onclick = () => run(() => claim(false, Array.from(el('board-photos').files || [])));
     el('claim').onclick = () => run(() => claim(false));
     el('retry').onclick = () => run(() => claim(true));
     el('logout').onclick = () => run(async () => { await client.auth.signOut(); el('intent').value = ''; await show(); });
