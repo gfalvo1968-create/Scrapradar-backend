@@ -1,3 +1,14 @@
+// A paused identity review has no completed report to recover.
+function classifyPaidReviewResult(result) {
+  if (!result || result.status !== 'success') return 'unknown';
+  if (result.mode === 'multi_photo_identity_blocked' ||
+      result.combined?.same_board_verification?.block_reconciliation === true) return 'paused';
+  if (result.mode === 'same_board_multi_photo' && result.allowance_consumed === true &&
+      Array.isArray(result.views) && result.views.length >= 2 &&
+      result.views.length === result.photo_count) return 'completed';
+  return 'unknown';
+}
+
 (async () => {
   'use strict';
   const el = id => document.getElementById(id);
@@ -8,6 +19,30 @@
   history.replaceState(null, '', location.pathname);
   if (returned && validId(returned)) el('intent').value = returned;
   let client, busy = false;
+  function readSavedCase(id) {
+    const raw = sessionStorage.getItem('srf-review-case-' + id);
+    if (raw === null) return null;
+    let saved;
+    try { saved = JSON.parse(raw); } catch (_) { throw new Error('Saved case is unreadable.'); }
+    if (!saved || !validId(saved.case_id || '') || !/^[0-9a-f]{64}$/.test(saved.receipt || '') ||
+        !Array.isArray(saved.views) || saved.views.length < 2 || saved.views.length > 6 ||
+        !saved.views.every(v => typeof v === 'string' && v.startsWith('data:image/png;base64,'))) {
+      throw new Error('Saved case is invalid. Preserve this tab for review.');
+    }
+    return saved;
+  }
+  function syncCaseButtons() {
+    const id = el('intent').value.trim();
+    let saved;
+    try {
+      if (!validId(id)) throw new Error('Invalid intent');
+      saved = readSavedCase(id);
+    } catch (_) {
+      el('claim').disabled = true; el('retry').disabled = true; return;
+    }
+    el('claim').disabled = busy || !!saved;
+    el('retry').disabled = busy || !saved || saved.state === 'paused';
+  }
   async function request(path, body) {
     const {data, error} = await client.auth.getSession();
     if (error || !data.session) throw new Error('Sign in first.');
@@ -25,7 +60,7 @@
     busy = true;
     document.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try { await action(); } catch (e) { say(e.message || 'Please retry.'); }
-    finally { busy = false; document.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
+    finally { busy = false; document.querySelectorAll('button').forEach(b => { b.disabled = false; }); syncCaseButtons(); }
   }
   function intent() {
     const id = el('intent').value.trim();
@@ -81,15 +116,14 @@
     });
     async function claim(retry) {
       const id = intent(), key = 'srf-review-case-' + id;
-      let saved;
-      try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (_) { saved = null; }
-      if (retry && (!saved || !saved.case_id || !saved.receipt || !Array.isArray(saved.views))) {
-        throw new Error('No saved test case is available in this tab. Run one synthetic case first.');
-      }
+      let saved = readSavedCase(id);
+      if (retry && !saved) throw new Error('No saved test case is available in this tab.');
+      if (retry && saved.state === 'paused') throw new Error('This case is paused. No completed report is available to recover.');
+      if (!retry && saved) throw new Error('A case already exists in this tab. Use recovery for a completed case.');
       if (!saved) {
         const views = [makeSyntheticView(0), makeSyntheticView(1)];
         const random = new Uint8Array(32); crypto.getRandomValues(random);
-        saved = {case_id:crypto.randomUUID(), receipt:Array.from(random,x=>x.toString(16).padStart(2,'0')).join(''), views};
+        saved = {case_id:crypto.randomUUID(), receipt:Array.from(random,x=>x.toString(16).padStart(2,'0')).join(''), views, state:'submitted'};
         sessionStorage.setItem(key, JSON.stringify(saved));
       }
       const form = new FormData();
@@ -110,9 +144,18 @@
       try { result = await r.json(); } catch (_) { result = {}; }
       if (!r.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Board Sense sandbox case failed.');
       el('case-result').textContent = JSON.stringify(result, null, 2);
-      const grade = result.grade || result.overall_grade || result.board_grade || 'report ready';
-      say(retry ? 'Same synthetic report recovered. No new analysis was run.' : 'Synthetic Board Sense analysis completed: ' + grade + '.');
+      const state = classifyPaidReviewResult(result);
+      saved.state = state;
+      sessionStorage.setItem(key, JSON.stringify(saved));
+      if (state === 'paused') {
+        say('Case paused for board identity review. No completed report is available to recover. No allowance was consumed.');
+      } else if (state === 'completed') {
+        say(retry ? 'Same synthetic report recovered. No new analysis was run.' : 'Synthetic Board Sense report completed.');
+      } else {
+        say('Case result is unconfirmed. Preserve this tab and use recovery to check the saved case.');
+      }
     }
+    el('intent').addEventListener('input', syncCaseButtons);
     el('claim').onclick = () => run(() => claim(false));
     el('retry').onclick = () => run(() => claim(true));
     el('logout').onclick = () => run(async () => { await client.auth.signOut(); el('intent').value = ''; await show(); });
