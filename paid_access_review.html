@@ -6,12 +6,12 @@
 <meta name="referrer" content="no-referrer">
 <title>Scrap Radar Family sandbox access review</title>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
-<script defer src="/api/paypal/pilot/review.js?v=case-state-1"></script>
+<script defer src="/api/paypal/pilot/review.js?v=owner-photos-1"></script>
 </head>
 <body>
 <main>
 <h1>Sandbox access review</h1>
-<p>Owner-only sandbox check. The sample uses synthetic views only and makes no live payment.</p>
+<p>Owner-only sandbox check. This staging review uses sandbox access and makes no live payment.</p>
 <form id="login">
 <p><label>Email <input id="email" type="email" required autocomplete="email"></label></p>
 <p><label>Password <input id="password" type="password" required autocomplete="current-password"></label></p>
@@ -28,6 +28,13 @@
 <button id="claim">Simulate one board case</button>
 <button id="retry">Retry same case</button>
 <button id="logout">Sign out</button>
+<fieldset>
+<legend>Owner photo test</legend>
+<p><label>Choose two views of the same board
+<input id="board-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label></p>
+<p>Two photos, up to 2 MB combined. Photos and the recovery receipt stay in this tab for recovery. Keep the tab open.</p>
+<button id="upload-claim" disabled>Submit one owner photo test</button>
+</fieldset>
 <pre id="case-result" aria-live="polite"></pre>
 </section>
 <p id="status" role="status" aria-live="polite">Loading…</p>
