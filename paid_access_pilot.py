@@ -7,8 +7,14 @@ import sqlite3
 import os
 from pathlib import Path
 from uuid import UUID
+import asyncio
+import json
+import urllib.error
+import urllib.request
+from secrets import token_hex
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from customer_accounts import auth_config
 from pydantic import BaseModel, ConfigDict, Field
@@ -155,3 +161,109 @@ def claim(intent: UUID, case: CaseClaim, response: Response, customer=Depends(pa
         except Exception:
             db.rollback()
             raise
+
+
+def _board_origin():
+    """Private staging service address, fixed by the deployment environment."""
+    origin = os.getenv("BOARD_SENSE_PILOT_ORIGIN", "").rstrip("/")
+    if origin != "http://paidrecoveryboard.railway.internal:8080":
+        raise HTTPException(503, "Board Sense sandbox service is not configured")
+    return origin
+
+
+def _multipart(files):
+    boundary = "srf-" + token_hex(16)
+    chunks = []
+    total = 0
+    for index, (name, content_type, payload) in enumerate(files, 1):
+        total += len(payload)
+        if not payload or len(payload) > 6 * 1024 * 1024:
+            raise HTTPException(413, "Each synthetic view must be under 6 MB")
+        safe_type = content_type if content_type in {"image/jpeg", "image/png", "image/webp"} else "application/octet-stream"
+        chunks.extend([
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"view{index}.img\"\r\n".encode(),
+            f"Content-Type: {safe_type}\r\n\r\n".encode(), payload, b"\r\n",
+        ])
+    if total > 20 * 1024 * 1024:
+        raise HTTPException(413, "Synthetic case is too large")
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return boundary, b"".join(chunks)
+
+
+def _forward_board(url, headers, body, content_type):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            return None
+
+    req = urllib.request.Request(url, data=body, headers={
+        **headers, "Content-Type": content_type, "Content-Length": str(len(body)),
+        "Accept": "application/json", "Cache-Control": "no-store",
+    }, method="POST")
+    opener = urllib.request.build_opener(NoRedirect())
+    try:
+        with opener.open(req, timeout=45) as result:
+            raw = result.read(1024 * 1024 + 1)
+            return result.status, raw
+    except urllib.error.HTTPError as error:
+        return error.code, error.read(1024 * 1024 + 1)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 503, b'{"detail":"Board Sense sandbox service unavailable"}'
+
+
+async def _paid_board_proxy(action, intent, files, request_id, receipt, request, customer):
+    if not re.fullmatch(r"[0-9a-f]{64}", receipt or ""):
+        raise HTTPException(400, "Invalid recovery receipt")
+    if not 2 <= len(files) <= 6:
+        raise HTTPException(422, "Choose two to six synthetic views")
+    now = datetime.now(timezone.utc)
+    with closing(paypal.connect()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not check_access(db, intent, customer, now):
+            db.rollback()
+            raise HTTPException(403, "No verified sandbox Board Sense payment")
+        db.commit()
+
+    parts = []
+    for upload in files:
+        data = await upload.read(6 * 1024 * 1024 + 1)
+        if len(data) > 6 * 1024 * 1024:
+            raise HTTPException(413, "Each synthetic view must be under 6 MB")
+        parts.append((upload.filename or "view.img", upload.content_type or "", data))
+    boundary, body = _multipart(parts)
+    authorization = request.headers.get("authorization", "")
+    if not authorization.startswith("Bearer ") or len(authorization) > 8192:
+        raise HTTPException(401, "Customer session is required")
+    path = "analyze-case" if action == "analyze-case" else "recover-case"
+    status, raw = await asyncio.to_thread(
+        _forward_board, _board_origin() + "/pilot/paid/" + path,
+        {"Authorization": authorization,
+         "X-Board-Sense-Paid-Intent": str(intent),
+         "X-Board-Sense-Paid-Request-Id": str(request_id),
+         "X-Board-Sense-Recovery-Receipt": receipt}, body,
+        "multipart/form-data; boundary=" + boundary)
+    if len(raw) > 1024 * 1024:
+        raise HTTPException(502, "Board Sense returned an oversized report")
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError):
+        raise HTTPException(502, "Board Sense returned an invalid report") from None
+    return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/access/{intent}/analyze-case")
+async def analyze_paid_case(intent: UUID, request: Request,
+                            files: list[UploadFile] = File(...),
+                            case_id: UUID = Form(...), receipt: str = Form(...),
+                            customer=Depends(paypal.pilot)):
+    return await _paid_board_proxy("analyze-case", intent, files, case_id,
+                                   receipt, request, customer)
+
+
+@router.post("/access/{intent}/recover-case")
+async def recover_paid_case(intent: UUID, request: Request,
+                            files: list[UploadFile] = File(...),
+                            case_id: UUID = Form(...), receipt: str = Form(...),
+                            customer=Depends(paypal.pilot)):
+    return await _paid_board_proxy("recover-case", intent, files, case_id,
+                                   receipt, request, customer)
+
