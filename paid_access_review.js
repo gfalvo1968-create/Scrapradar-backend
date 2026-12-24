@@ -38,8 +38,13 @@ function classifyPaidReviewResult(result) {
       if (!validId(id)) throw new Error('Invalid intent');
       saved = readSavedCase(id);
     } catch (_) {
-      el('claim').disabled = true; el('retry').disabled = true; el('upload-claim').disabled = true; return;
+      el('claim').disabled = true; el('retry').disabled = true; el('upload-claim').disabled = true;
+      el('confirm-board').disabled = true; el('confirm-resume').disabled = true; return;
     }
+    const canConfirm = !busy && saved?.state === 'paused' && !saved.confirmationAttempted;
+    el('confirm-board').disabled = !canConfirm;
+    if (!canConfirm) el('confirm-board').checked = false;
+    el('confirm-resume').disabled = !canConfirm || !el('confirm-board').checked;
     el('claim').disabled = busy || !!saved;
     el('retry').disabled = busy || !saved || saved.state === 'paused';
     el('upload-claim').disabled = busy || !!saved || el('board-photos').files?.length !== 2;
@@ -123,12 +128,14 @@ function classifyPaidReviewResult(result) {
         reader.readAsDataURL(file);
       });
     }
-    async function claim(retry, uploadedFiles = null) {
+    async function claim(retry, uploadedFiles = null, confirm = false) {
       const id = intent(), key = 'srf-review-case-' + id;
       let saved = readSavedCase(id);
       if (retry && !saved) throw new Error('No saved test case is available in this tab.');
       if (retry && saved.state === 'paused') throw new Error('This case is paused. No completed report is available to recover.');
-      if (!retry && saved) throw new Error('A case already exists in this tab. Use recovery for a completed case.');
+      if (confirm && (retry || !saved || saved.state !== 'paused' || saved.confirmationAttempted || !el('confirm-board').checked))
+        throw new Error('Explicit confirmation of the paused case is required.');
+      if (!retry && saved && !confirm) throw new Error('A case already exists in this tab. Use recovery for a completed case.');
       if (!saved) {
         if (uploadedFiles && (uploadedFiles.length !== 2 ||
             uploadedFiles.some(f => !['image/jpeg','image/png','image/webp'].includes(f.type)) ||
@@ -150,8 +157,14 @@ function classifyPaidReviewResult(result) {
       }
       form.append('case_id', saved.case_id);
       form.append('receipt', saved.receipt);
+      if (confirm) form.append('operator_same_board_confirmation', 'true');
       const {data, error} = await client.auth.getSession();
       if (error || !data.session) throw new Error('Sign in first.');
+      if (confirm) {
+        saved.confirmationAttempted = true;
+        saved.state = 'confirmation-submitted';
+        sessionStorage.setItem(key, JSON.stringify(saved));
+      }
       const path = retry ? 'recover-case' : 'analyze-case';
       const r = await fetch(base + '/access/' + id + '/' + path, {
         method:'POST', cache:'no-store', body:form,
@@ -165,13 +178,17 @@ function classifyPaidReviewResult(result) {
       saved.state = state;
       sessionStorage.setItem(key, JSON.stringify(saved));
       if (state === 'paused') {
-        say('Case paused for board identity review. No completed report is available to recover. No allowance was consumed.');
+        say(saved.confirmationAttempted
+          ? 'Case remains paused after confirmation. No further analysis will be submitted.'
+          : 'Case paused for board identity review. Confirm only if both saved views show the same physical board.');
       } else if (state === 'completed') {
         say(retry ? 'Same report recovered. No new analysis was run.' : 'Board Sense report completed.');
       } else {
         say('Case result is unconfirmed. Preserve this tab and use recovery to check the saved case.');
       }
     }
+    el('confirm-board').addEventListener('change', syncCaseButtons);
+    el('confirm-resume').onclick = () => run(() => claim(false, null, true));
     el('intent').addEventListener('input', syncCaseButtons);
     el('board-photos').addEventListener('change', syncCaseButtons);
     el('upload-claim').onclick = () => run(() => claim(false, Array.from(el('board-photos').files || [])));
