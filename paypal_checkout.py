@@ -17,7 +17,13 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 from customer_accounts import verified_customer
 from database import _connect
-from membership_catalog import PLANS, CATALOG_VERSION
+from membership_catalog import PLANS as PUBLIC_PLANS, CATALOG_VERSION
+
+# Owner-only sandbox offer. The public catalog and paid entitlements stay disabled.
+PLANS = {**PUBLIC_PLANS, 'battery_sense': {
+    'name': 'Battery Sense', 'amount_cents': 1495,
+    'modules': ['battery_sense'], 'future_family_modules': False,
+}}
 from paypal_sandbox import NoRedirect
 
 router = APIRouter(prefix='/api/paypal/pilot', tags=['Sandbox checkout pilot'])
@@ -172,7 +178,7 @@ class Choice(BaseModel):
 def checkout(choice:Choice, response:Response, customer=Depends(pilot)):
     response.headers['Cache-Control']='no-store'
     if choice.plan not in PLANS:
-        raise HTTPException(422,'Choose one of our three membership plans')
+        raise HTTPException(422,'Choose a supported sandbox membership plan')
     try:
         with closing(connect()) as c:
             c.execute('BEGIN IMMEDIATE')
@@ -323,3 +329,4 @@ async def webhook(request:WebRequest, response:Response):
         raw.extend(chunk)
         if len(raw)>262144: raise HTTPException(413,'Webhook message is too large')
     return await run_in_threadpool(process_webhook,bytes(raw),request.headers)
+
