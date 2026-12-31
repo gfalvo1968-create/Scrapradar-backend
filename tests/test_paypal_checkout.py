@@ -27,6 +27,14 @@ class CheckoutTests(unittest.TestCase):
    a=self.buy(name);b=self.buy(name);self.assertEqual(a.status_code,200,a.text);self.assertEqual(a.json(),b.json())
    plan=list(self.plans.values())[-1];self.assertEqual(plan['billing_cycles'][0]['pricing_scheme']['fixed_price']['value'],expected);self.assertEqual(len(plan['billing_cycles']),1)
   self.assertEqual(len(self.subs),3)
+ def test_battery_sandbox_price_and_retry(self):
+  first=self.buy('battery_sense');second=self.buy('battery_sense')
+  self.assertEqual(first.status_code,200,first.text)
+  self.assertEqual(first.json(),second.json())
+  self.assertFalse(first.json()['paid_access_enabled'])
+  plan=list(self.plans.values())[-1]
+  self.assertEqual(plan['billing_cycles'][0]['pricing_scheme']['fixed_price'],{'value':'14.95','currency_code':'USD'})
+  self.assertNotIn('battery_sense',__import__('membership_catalog').PLANS)
  def test_posted_identity_price_and_unknown_plan_rejected(self):
   self.assertEqual(self.buy('cheap').status_code,422)
   self.assertEqual(self.client.post('/api/paypal/pilot/checkout',json={'plan':'family','amount':1,'customer_id':'other'}).status_code,422);self.assertEqual(self.calls,[])
@@ -82,3 +90,4 @@ class CheckoutTests(unittest.TestCase):
   self.assertEqual(request_ids[0],request_ids[1])
   result=self.buy();self.assertEqual(result.status_code,200,result.text)
   self.assertEqual(result.json()['intent'],request_ids[0]);self.assertEqual(len(self.subs),2)
+
